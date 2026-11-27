@@ -123,7 +123,7 @@ S:gt.blockmachines.multimachine.supercapacitor.name=兰波顿超级电容库
 
 ## Tech Stack / 技术栈
 
-- Java 8 / Minecraft 1.7.10 / Forge 10.13.4.1614
+- 目标字节码 Java 8 / Minecraft 1.7.10 / Forge 10.13.4.1614；构建与测试 JDK 见 DEVELOPMENT.md
 - Built with GTNH RetroFuturaGradle / 使用 GTNH RetroFuturaGradle 构建
 
 ## Acknowledgments / 致谢
@@ -137,3 +137,8 @@ Special thanks to the original author for the initial implementation and idea of
 
 See [LICENSE.txt](LICENSE.txt).
 详见 LICENSE.txt。
+
+
+## 开发入口
+
+[项目约定](AGENTS.md)说明本仓现状、约束、验证和专项技能；跨项目开发宗旨、完整新技能和审阅入口统一在[开发基线校准](../开发基线校准/README.md)。

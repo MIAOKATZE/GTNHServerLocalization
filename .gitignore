@@ -76,6 +76,6 @@ Thumbs.db
 
 # Agent plans
 /plan/
-AGENTS.md
+!/AGENTS.md
 gradlew
 gradlew
