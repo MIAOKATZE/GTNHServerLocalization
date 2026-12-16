@@ -70,6 +70,7 @@ public final class LocalizationRegressionTest {
             parserAndInjection();
             sourceSelection();
             formatCorrections();
+            uplinkBoundarySamples();
             chatComponents();
             downloadCache();
             clientBoundary();
@@ -158,11 +159,13 @@ public final class LocalizationRegressionTest {
             broken.put("salisarcana:command.forget-aspect.success", "§9成功：§r %s的要素列表中有%d个要素被变更");
             for (String verb : Arrays.asList("transferred", "received")) {
                 broken.put("GT5U.infodata.wormhole_generator." + verb,
-                        "%s仓（%,dA %s）在最近%d秒内" + (verb.equals("transferred") ? "传输" : "接收")
-                                + "了§b%,d§fEU（相当于%,dA），效率为%.3f%%");
+                        "%s仓（%sA %s）在最近%s秒内" + (verb.equals("transferred") ? "传输" : "接收")
+                                + "了§b%s§fEU（相当于%sA），效率为%s%%");
             }
+            broken.put("qa.unrelated.untouched", "无关条目 %s 保持不变");
             Map<String, String> corrected = LanguageFormatCorrections.loadCorrections(directory, "zh_CN", broken, LOGGER);
             equal(6, corrected.size());
+            check(!corrected.containsKey("qa.unrelated.untouched"), "unrelated key must not be rewritten");
             Path defaults = directory.resolve("00-defaults.json");
             check(Files.isRegularFile(defaults), "first directory creation exports bundled defaults");
             byte[] originalFile = Files.readAllBytes(defaults);
@@ -174,9 +177,12 @@ public final class LocalizationRegressionTest {
             equal(Collections.emptyMap(), LanguageFormatCorrections.loadCorrections(directory, "en_US", broken, LOGGER));
             Map<String, String> future = new LinkedHashMap<>(broken);
             future.put("commands.network.syphon.success", "custom %2$s %1$s");
+            future.put("GT5U.infodata.wormhole_generator.transferred",
+                    "%s仓（%,dA %s）在最近%d秒内传输了§b%,d§fEU（相当于%,dA），效率为%.3f%%");
             future.remove("commands.network.add.success");
             Map<String, String> guarded = LanguageFormatCorrections.loadCorrections(directory, "zh_CN", future, LOGGER);
             check(!guarded.containsKey("commands.network.syphon.success"), "future/user template preserved");
+            check(!guarded.containsKey("GT5U.infodata.wormhole_generator.transferred"), "legacy numeric template not mismatched");
             check(!guarded.containsKey("commands.network.add.success"), "missing key not invented");
             check(Arrays.equals(originalFile, Files.readAllBytes(defaults)), "existing defaults never overwritten");
 
@@ -188,14 +194,33 @@ public final class LocalizationRegressionTest {
             LanguageFormatCorrections.apply("zh_CN", directory, LOGGER);
             check(StatCollector.getLastTranslationUpdateTimeInMilliseconds() > before, "override updates main timestamp");
             check(fallbackTimestamp() > fallbackBefore, "override updates fallback timestamp");
+            // BloodMagic 3 rules + Salis Arcana 1 rule + unrelated key regression
             equal("从 player 处成功抽取 200 LP.", String.format(StatCollector.translateToLocal(
                     "commands.network.syphon.success"), 200, "player"));
+            equal("为 alice 成功添加 350 LP.", String.format(StatCollector.translateToLocal(
+                    "commands.network.add.success"), 350, "alice"));
+            equal("成功从 bob 的灵魂网络中减去 500LP !", String.format(StatCollector.translateToLocal(
+                    "commands.soulnetwork.subtract.success"), 500, "bob"));
+            equal("§9成功：§r charlie的要素列表中有3个要素被变更", String.format(StatCollector.translateToLocal(
+                    "salisarcana:command.forget-aspect.success"), 3, "charlie"));
+            equal("无关条目 %s 保持不变", StatCollector.translateToLocal("qa.unrelated.untouched"));
+            equal("无关条目 ok 保持不变", StatCollector.translateToLocalFormatted("qa.unrelated.untouched", "ok"));
+            // GT5u 5.09.54.279 wormhole_generator transferred/received with 7 distinct arguments
+            Object[] wormholeArgs = { "顶部", "16", "UV", "9,876,543", "12.5", "98.765", "5" };
             for (String verb : Arrays.asList("transferred", "received")) {
                 String key = "GT5U.infodata.wormhole_generator." + verb;
+                String action = verb.equals("transferred") ? "传输" : "接收";
+                String expectedText = "顶部仓（16A UV）在最近5秒内" + action + "了§b9,876,543§fEU（相当于12.5A），效率为98.765%";
                 String template = StatCollector.translateToLocal(key);
-                String text = String.format(java.util.Locale.ROOT, template, "输入", 12L, "IV", 1234567L, 34L, 99.12345, 7);
-                check(text.contains("最近7秒"), "indexed seconds");
-                check(text.contains("1,234,567") && text.contains("99.123%"), "numeric precision/grouping");
+                equal(expectedText, String.format(java.util.Locale.ROOT, template, wormholeArgs));
+                equal(expectedText, StatCollector.translateToLocalFormatted(key, wormholeArgs));
+                IChatComponent resolved = ChatTranslationResolver.resolve(new ChatComponentTranslation(key, wormholeArgs));
+                equal(expectedText, resolved.getUnformattedText());
+                // Format failure fallback when the 7th positional argument is missing
+                ChatComponentTranslation incomplete = new ChatComponentTranslation(
+                        key, "顶部", "16", "UV", "9,876,543", "12.5", "98.765");
+                check(ChatTranslationResolver.resolve(incomplete) == incomplete,
+                        "wormhole format failure must preserve original ChatComponentTranslation");
                 equal(template, StatCollector.translateToFallback(key));
             }
             equal(corrected, LanguageFormatCorrections.loadCorrections(directory, "zh_CN", broken, LOGGER));
@@ -300,6 +325,137 @@ public final class LocalizationRegressionTest {
         }
         throw new AssertionError("fallback timestamp not found");
     }
+    private static void uplinkBoundarySamples() throws Exception {
+        String[] uplinkKeys = {
+                "gt.blockmachines.hatch.mmuplink.me.name",
+                "gt.blockmachines.hatch.mmuplink.me.tooltip",
+                "gt.blockmachines.multimachine.mmuplink.name",
+                "gt.blockmachines.multimachine.mmuplink.tooltip",
+                "gt.blockmachines.multimachine.mmuplink.tooltip_secondary",
+                "gt.blockmachines.hatch.vendinguplink.me.name",
+                "gt.blockmachines.hatch.vendinguplink.me.tooltip"
+        };
+        String[] trackedKeys = {
+                "gt.blockmachines.hatch.mmuplink.me.name",
+                "gt.blockmachines.hatch.mmuplink.me.tooltip",
+                "gt.blockmachines.multimachine.mmuplink.name",
+                "gt.blockmachines.multimachine.mmuplink.tooltip",
+                "gt.blockmachines.multimachine.mmuplink.tooltip_secondary",
+                "gt.blockmachines.hatch.vendinguplink.me.name",
+                "gt.blockmachines.hatch.vendinguplink.me.tooltip",
+                "hatch.vendinguplink.me.name",
+                "GT5U.infodata.wormhole_generator.transferred"
+        };
+        String clientGregTechZh = "# Configuration file\n\nlanguagefile {\n"
+                + "    S:gt.blockmachines.hatch.mmuplink.me.name=量子上行链路ME连接仓\n"
+                + "    S:gt.blockmachines.hatch.mmuplink.me.tooltip=量子上行链路ME连接仓。\\n使用剪线钳右键点击可更改ME连接行为。\n"
+                + "    S:gt.blockmachines.multimachine.mmuplink.name=物质操纵者量子上行链路\n"
+                + "    S:gt.blockmachines.multimachine.mmuplink.tooltip=机器类型：§e物质操纵者量子上行链路§r\n"
+                + "    S:gt.blockmachines.multimachine.mmuplink.tooltip_secondary=§f尺寸：§69§7x§69§7x§69§7\n"
+                + "    S:gt.blockmachines.hatch.vendinguplink.me.name=ME自动售货机上行链路仓\n"
+                + "    S:gt.blockmachines.hatch.vendinguplink.me.tooltip=自动售货机上行仓室。\\n直接从ME网络获取输入。\n"
+                + "}\n";
+
+        Path root = Files.createTempDirectory("localization-uplink-");
+        try {
+            // Build mock mod jars matching 2.9.3 server ZIP: matter-manipulator (en_US only), vendingmachine (en_US + zh_CN)
+            Path mmJar = root.resolve("matter-manipulator-0.1.79-GTNH.jar");
+            try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(mmJar))) {
+                zip.putNextEntry(new ZipEntry("assets/matter-manipulator/lang/en_US.lang"));
+                zip.write(("gt.blockmachines.hatch.mmuplink.me.name=Quantum Uplink ME Connector Hatch\n"
+                        + "gt.blockmachines.multimachine.mmuplink.name=Matter Manipulator Quantum Uplink\n")
+                        .getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+            Path vmJar = root.resolve("vendingmachine-0.4.107.jar");
+            try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(vmJar))) {
+                zip.putNextEntry(new ZipEntry("assets/vendingmachine/lang/en_US.lang"));
+                zip.write("hatch.vendinguplink.me.name=ME Vending Uplink Hatch\n".getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+                zip.putNextEntry(new ZipEntry("assets/vendingmachine/lang/zh_CN.lang"));
+                zip.write("hatch.vendinguplink.me.name=ME自动售货接入接口\n".getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+
+            OtherModChanger otherMod = new OtherModChanger();
+            TxLoaderChanger txLoader = new TxLoaderChanger();
+            GTNHLocalization gtnhLoc = new GTNHLocalization();
+
+            // Sample 1: Pure dedicated server (official 2.9.3 server ZIP has no GregTech_zh_CN.lang and no txloader)
+            clearTranslationKeys(trackedKeys);
+            Path pureServerDir = Files.createDirectories(root.resolve("sample-pure-server"));
+            check(!otherMod.loadLanguageFromSource(mmJar.toFile(), "matter-manipulator", "zh_CN", LOGGER),
+                    "matter-manipulator jar has no zh_CN.lang");
+            check(otherMod.loadLanguageFromSource(vmJar.toFile(), "vendingmachine", "zh_CN", LOGGER),
+                    "vendingmachine jar provides zh_CN.lang");
+            txLoader.changeLanguage(LOGGER, "zh_CN", pureServerDir.toFile());
+            gtnhLoc.changeLanguage(LOGGER, "zh_CN", pureServerDir.toFile());
+            LanguageFormatCorrections.apply("zh_CN", pureServerDir.resolve("config/serverlocalization/overrides"), LOGGER);
+            equal("ME自动售货接入接口", StatCollector.translateToLocal("hatch.vendinguplink.me.name"));
+            for (String key : uplinkKeys) {
+                equal(key, StatCollector.translateToLocal(key));
+            }
+
+            // Sample 2: Server with copied client GregTech_zh_CN.lang (no txloader)
+            clearTranslationKeys(trackedKeys);
+            Path legacyFileDir = Files.createDirectories(root.resolve("sample-with-legacy-gt-lang"));
+            Files.write(legacyFileDir.resolve("GregTech_zh_CN.lang"), clientGregTechZh.getBytes(StandardCharsets.UTF_8));
+            otherMod.loadLanguageFromSource(mmJar.toFile(), "matter-manipulator", "zh_CN", LOGGER);
+            otherMod.loadLanguageFromSource(vmJar.toFile(), "vendingmachine", "zh_CN", LOGGER);
+            txLoader.changeLanguage(LOGGER, "zh_CN", legacyFileDir.toFile());
+            gtnhLoc.changeLanguage(LOGGER, "zh_CN", legacyFileDir.toFile());
+            LanguageFormatCorrections.apply("zh_CN", legacyFileDir.resolve("config/serverlocalization/overrides"), LOGGER);
+            equal("ME自动售货接入接口", StatCollector.translateToLocal("hatch.vendinguplink.me.name"));
+            equal("量子上行链路ME连接仓", StatCollector.translateToLocal("gt.blockmachines.hatch.mmuplink.me.name"));
+            equal("物质操纵者量子上行链路", StatCollector.translateToLocal("gt.blockmachines.multimachine.mmuplink.name"));
+            equal("ME自动售货机上行链路仓", StatCollector.translateToLocal("gt.blockmachines.hatch.vendinguplink.me.name"));
+            equal("自动售货机上行仓室。\\n直接从ME网络获取输入。", StatCollector.translateToLocal("gt.blockmachines.hatch.vendinguplink.me.tooltip"));
+            for (String key : uplinkKeys) {
+                check(!key.equals(StatCollector.translateToLocal(key)), "legacy GregTech_zh_CN.lang must populate " + key);
+            }
+
+            // Sample 3: Server with TxLoader resources + client GregTech_zh_CN.lang (production loader order preserved)
+            clearTranslationKeys(trackedKeys);
+            Path fullTxDir = Files.createDirectories(root.resolve("sample-with-txloader"));
+            Files.write(fullTxDir.resolve("GregTech_zh_CN.lang"), clientGregTechZh.getBytes(StandardCharsets.UTF_8));
+            Path txVm = Files.createDirectories(fullTxDir.resolve("config/txloader/load/Vending Machine[vendingmachine]/lang"));
+            Files.write(txVm.resolve("zh_CN.lang"), "hatch.vendinguplink.me.name=ME自动售货机上行链路仓\n".getBytes(StandardCharsets.UTF_8));
+            Path txGt = Files.createDirectories(fullTxDir.resolve("config/txloader/load/GregTech[gregtech]/lang"));
+            Files.write(txGt.resolve("zh_CN.lang"),
+                    "GT5U.infodata.wormhole_generator.transferred=%s仓（%sA %s）在最近%s秒内传输了§b%s§fEU（相当于%sA），效率为%s%%\n"
+                            .getBytes(StandardCharsets.UTF_8));
+            otherMod.loadLanguageFromSource(mmJar.toFile(), "matter-manipulator", "zh_CN", LOGGER);
+            otherMod.loadLanguageFromSource(vmJar.toFile(), "vendingmachine", "zh_CN", LOGGER);
+            txLoader.changeLanguage(LOGGER, "zh_CN", fullTxDir.toFile());
+            gtnhLoc.changeLanguage(LOGGER, "zh_CN", fullTxDir.toFile());
+            LanguageFormatCorrections.apply("zh_CN", fullTxDir.resolve("config/serverlocalization/overrides"), LOGGER);
+            // TxLoader overrides VendingMachine jar without being overwritten by GregTech_zh_CN.lang
+            equal("ME自动售货机上行链路仓", StatCollector.translateToLocal("hatch.vendinguplink.me.name"));
+            // 7 uplinks from GregTech_zh_CN.lang remain intact
+            equal("量子上行链路ME连接仓", StatCollector.translateToLocal("gt.blockmachines.hatch.mmuplink.me.name"));
+            equal("物质操纵者量子上行链路", StatCollector.translateToLocal("gt.blockmachines.multimachine.mmuplink.name"));
+            equal("ME自动售货机上行链路仓", StatCollector.translateToLocal("gt.blockmachines.hatch.vendinguplink.me.name"));
+            // TxLoader wormhole_generator rule corrected by LanguageFormatCorrections
+            equal("顶部仓（16A UV）在最近5秒内传输了§b9,876,543§fEU（相当于12.5A），效率为98.765%",
+                    StatCollector.translateToLocalFormatted(
+                            "GT5U.infodata.wormhole_generator.transferred",
+                            "顶部", "16", "UV", "9,876,543", "12.5", "98.765", "5"));
+        } finally {
+            removeTemporaryTree(root);
+        }
+    }
+
+    private static void clearTranslationKeys(String... keys) {
+        Map<String, String> mainMap = StringTranslateHelper.getLanguageMap(LOGGER);
+        Map<String, String> fallbackMap = StringTranslateHelper.getFallbackLanguageMap(LOGGER);
+        for (String key : keys) {
+            mainMap.remove(key);
+            if (fallbackMap != null) {
+                fallbackMap.remove(key);
+            }
+        }
+    }
+
     private static void chatComponents() {
         Map<String, String> templates = new LinkedHashMap<>();
         templates.put("qa.inner", "内:%s");

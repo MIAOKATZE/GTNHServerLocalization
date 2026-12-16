@@ -28,14 +28,14 @@
     {
       "locale": "zh_CN",
       "key": "GT5U.infodata.wormhole_generator.transferred",
-      "expected": "%s仓（%,dA %s）在最近%d秒内传输了§b%,d§fEU（相当于%,dA），效率为%.3f%%",
-      "replacement": "%1$s仓（%2$,dA %3$s）在最近%7$d秒内传输了§b%4$,d§fEU（相当于%5$,dA），效率为%6$.3f%%"
+      "expected": "%s仓（%sA %s）在最近%s秒内传输了§b%s§fEU（相当于%sA），效率为%s%%",
+      "replacement": "%1$s仓（%2$sA %3$s）在最近%7$s秒内传输了§b%4$s§fEU（相当于%5$sA），效率为%6$s%%"
     },
     {
       "locale": "zh_CN",
       "key": "GT5U.infodata.wormhole_generator.received",
-      "expected": "%s仓（%,dA %s）在最近%d秒内接收了§b%,d§fEU（相当于%,dA），效率为%.3f%%",
-      "replacement": "%1$s仓（%2$,dA %3$s）在最近%7$d秒内接收了§b%4$,d§fEU（相当于%5$,dA），效率为%6$.3f%%"
+      "expected": "%s仓（%sA %s）在最近%s秒内接收了§b%s§fEU（相当于%sA），效率为%s%%",
+      "replacement": "%1$s仓（%2$sA %3$s）在最近%7$s秒内接收了§b%4$s§fEU（相当于%5$sA），效率为%6$s%%"
     }
   ]
 }

@@ -21,14 +21,18 @@ public class GTNHLocalization implements ILangChanger {
 
     @Override
     public void changeLanguage(Logger logger, String lang) throws LangNotFoundException {
+        changeLanguage(logger, lang, new File("."));
+    }
+
+    void changeLanguage(Logger logger, String lang, File baseDir) throws LangNotFoundException {
         logger.info("GTNHLocalization: Starting to load language " + lang + " from GregTech config file...");
 
         // Search paths in priority order
         String fileName = "GregTech_" + lang + ".lang";
         File[] candidates = {
-                new File(fileName),
-                new File("config", "GTNewHorizons" + File.separator + fileName),
-                new File("config", fileName)
+                new File(baseDir, fileName),
+                new File(new File(baseDir, "config"), "GTNewHorizons" + File.separator + fileName),
+                new File(new File(baseDir, "config"), fileName)
         };
 
         File configFile = null;

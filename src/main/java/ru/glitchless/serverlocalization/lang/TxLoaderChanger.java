@@ -15,15 +15,19 @@ public class TxLoaderChanger implements ILangChanger {
 
     @Override
     public void changeLanguage(Logger logger, String lang) throws LangNotFoundException {
+        changeLanguage(logger, lang, new File("."));
+    }
+
+    void changeLanguage(Logger logger, String lang, File baseDir) throws LangNotFoundException {
         logger.info("TxLoaderChanger: Starting to load language " + lang + " from txloader directories...");
 
         // Load from both directories
-        loadFromDirectory(TXLOADER_LOAD_PATH, lang, logger);
-        loadFromDirectory(TXLOADER_FORCELOAD_PATH, lang, logger);
+        loadFromDirectory(baseDir, TXLOADER_LOAD_PATH, lang, logger);
+        loadFromDirectory(baseDir, TXLOADER_FORCELOAD_PATH, lang, logger);
     }
 
-    private void loadFromDirectory(String path, String lang, Logger logger) {
-        File txLoaderDir = new File(path);
+    private void loadFromDirectory(File baseDir, String path, String lang, Logger logger) {
+        File txLoaderDir = new File(baseDir, path);
         if (!txLoaderDir.exists()) {
             logger.info("TxLoaderChanger: " + path + " directory not found, skipping.");
             return;
