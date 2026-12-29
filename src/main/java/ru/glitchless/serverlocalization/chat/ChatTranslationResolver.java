@@ -25,22 +25,21 @@ public final class ChatTranslationResolver {
         try {
             return resolveTree(component);
         } catch (RuntimeException e) {
-            // An unknown key or malformed template must retain the original client-side fallback.
+            // A malformed template must retain the original client-side fallback.
             return component;
         }
     }
 
     private static IChatComponent resolveTree(IChatComponent component) {
         IChatComponent result;
-        if (component instanceof ChatComponentTranslation) {
-            ChatComponentTranslation translation = (ChatComponentTranslation) component;
-            String template = lookupTemplate(translation.getKey());
-            if (template == null) {
-                return component.createCopy();
-            }
+        ChatComponentTranslation translation = component instanceof ChatComponentTranslation
+                ? (ChatComponentTranslation) component : null;
+        String template = translation == null ? null : lookupTemplate(translation.getKey());
+        if (template != null) {
             result = format(template, translation.getFormatArgs());
             result.setChatStyle(component.getChatStyle().createShallowCopy());
         } else {
+            // Keep unknown keys and their arguments for the client, but resolve siblings independently.
             result = component.createCopy();
             result.getSiblings().clear();
         }

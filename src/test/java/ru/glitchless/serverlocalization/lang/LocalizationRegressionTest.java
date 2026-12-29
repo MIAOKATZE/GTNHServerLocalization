@@ -6,6 +6,7 @@ import cpw.mods.fml.common.IFMLSidedHandler;
 import cpw.mods.fml.common.Loader;
 import cpw.mods.fml.relauncher.Side;
 import net.minecraft.event.ClickEvent;
+import net.minecraft.event.HoverEvent;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraft.launchwrapper.LaunchClassLoader;
 import net.minecraft.util.ChatComponentText;
@@ -488,6 +489,31 @@ public final class LocalizationRegressionTest {
         check(ChatTranslationResolver.resolve(bad) == bad, "format failure preserves component");
         ChatComponentTranslation unknown = new ChatComponentTranslation("qa.unknown", "one");
         check(ChatTranslationResolver.resolve(unknown) instanceof ChatComponentTranslation, "unknown key stays translatable");
+
+        ChatComponentTranslation mixed = new ChatComponentTranslation("qa.unknown",
+                new ChatComponentTranslation("qa.inner", "arg"));
+        mixed.getChatStyle().setBold(true);
+        ChatComponentTranslation suffix = new ChatComponentTranslation("qa.inner", "tail");
+        suffix.getChatStyle().setColor(EnumChatFormatting.RED)
+                .setChatClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/example"))
+                .setChatHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ChatComponentText("hint")));
+        mixed.appendSibling(suffix).appendText("!");
+        String original = IChatComponent.Serializer.func_150696_a(mixed);
+        IChatComponent output = ChatTranslationResolver.resolve(mixed);
+        equal(original, IChatComponent.Serializer.func_150696_a(mixed));
+        ChatComponentTranslation sent = (ChatComponentTranslation) IChatComponent.Serializer.func_150699_a(
+                IChatComponent.Serializer.func_150696_a(output));
+        equal("qa.unknown", sent.getKey());
+        equal("qa.inner", ((ChatComponentTranslation) sent.getFormatArgs()[0]).getKey());
+        equal(2, sent.getSiblings().size());
+        IChatComponent tail = (IChatComponent) sent.getSiblings().get(0);
+        check(tail instanceof ChatComponentText, "known sibling resolved before sending");
+        equal("内:tail", tail.getUnformattedText());
+        equal("!", ((IChatComponent) sent.getSiblings().get(1)).getUnformattedText());
+        check(tail.getChatStyle().getBold(), "known sibling inherits unknown root style");
+        equal(EnumChatFormatting.RED, tail.getChatStyle().getColor());
+        equal("/example", tail.getChatStyle().getChatClickEvent().getValue());
+        equal("hint", tail.getChatStyle().getChatHoverEvent().getValue().getUnformattedText());
     }
 
     private static void downloadCache() throws Exception {
