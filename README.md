@@ -13,12 +13,12 @@ A Minecraft 1.7.10 server-side mod that lets server administrators set the displ
 
 | GTNH                | Server Localization 版本范围 | Maintenance / 维护 |
 | ------------------- | ------------------- | :----------------: |
-| 2.9.0 正式版        | 1.3.0 ~ +           |         ✔️         |
+| 2.9.0–2.9.3        | [1.3.3](https://github.com/MIAOKATZE/GTNHServerLocalization/releases/tag/v1.3.3) |         ✔️         |
 | 2.8.4               | [1.0](https://github.com/JiMo258/MinecraftServerLocalization-1.7.10) |  原仓库 / Original  |
 
-- 当前维护目标为 GTNH 2.9.0 正式版；构建和既有运行验证使用 Java 26，产物目标字节码为 Java 8。
-- 本模组仅在专用服务端注入语言表，不接管客户端的语言选择。无需安装 MIAOKATZE Core。
-- 验证范围：1.2.1 有正式整包服务端定向探针记录；1.3.0 有构建与 75 项定向断言记录，未重跑完整整包、真实客户端往返或自定义 Forge 配置根初始化。历史结果不能代替新工件验收。开发方式见 开发说明。
+Install on the dedicated server only. Clients keep their language settings. No MIAOKATZE Core required.
+
+只装在专用服务端即可。玩家仍可自行选择客户端语言，无需安装 MIAOKATZE Core。
 
 ## Features / 功能特性
 
@@ -27,15 +27,21 @@ A Minecraft 1.7.10 server-side mod that lets server administrators set the displ
 - **External translations / 外部翻译**：Load external `.lang` files from txloader directories.
 - **Override rules / 覆盖规则**：Maintain guarded translation fixes in `config/serverlocalization/overrides/*.json` without rebuilding the mod.
 - **GregTech config translations / GT 配置翻译**：Parse `GregTech_{lang}.lang` files in server root / `config/GTNewHorizons` / `config`.
-- **IC2 special handling / IC2 特殊处理**：Load IC2 localization reflectively when IC2 is present.
+- **IC2 special handling / IC2 特殊处理**：Read IC2 Experimental’s UTF-8 properties when installed.
 - **UTF-8 encoding / UTF-8 编码**：Full support for Chinese and other multibyte languages.
 - **Robust reflection / 健壮反射**：`StringTranslateHelper` caches reflection fields and falls back by type.
 
 ## Installation / 安装方法
 
-1. Download `serverlocalization-1.3.0.jar` (replace older copies).
-2. Place it into the server's `mods` folder.
-3. Restart the server. The config file will be generated automatically.
+1. Stop the server. Replace the old copy in `mods/` with `serverlocalization-1.3.3.jar`.
+2. For Simplified Chinese, copy `GregTech_zh_CN.lang` and the `zh_CN.lang` files under `config/txloader/{load,forceload}/` from the matching GTNH client. Preserve the paths relative to `.minecraft/`. Back up local changes first. The server pack may lack these files.
+3. On upgrade, compare the existing `config/serverlocalization/overrides/00-defaults.json` with `assets/serverlocalization/overrides/00-defaults.json` inside the new JAR. Merge the wormhole rules if needed. Existing files are never overwritten.
+4. Start the server. The default locale is `zh_CN`. The first launch needs access to Mojang for vanilla translations unless the official 1.7.10 file is cached in `assets/minecraft/lang/zh_cn.lang`.
+
+1. 停服后，用 `serverlocalization-1.3.3.jar` 替换服务端 `mods/` 里的旧版。
+2. 专服整合包可能缺少中文资源。先备份本地修改，从同版本客户端的 `.minecraft/` 复制 `GregTech_zh_CN.lang` 到服务端根目录，再将 `config/txloader/load/` 和 `config/txloader/forceload/` 下的 `zh_CN.lang` 按原目录结构复制到服务端。无需复制客户端模组。
+3. 已有 `config/serverlocalization/overrides/00-defaults.json` 的服主，请对照新包内 `assets/serverlocalization/overrides/00-defaults.json` 合并虫洞规则。升级会保留已有文件。
+4. 启动服务端，默认使用简体中文。首次启动需联网获取原版译文，离线服可预先将 Minecraft 1.7.10 官方中文文件放在 `assets/minecraft/lang/zh_cn.lang`。
 
 ## Configuration / 配置说明
 
@@ -50,32 +56,34 @@ general {
 }
 ```
 
+With chat translation enabled, missing translations and malformed fragments remain translatable on the client. Text hover hints use the server language when available. Set `resolveChatTranslations=false` to leave chat translation to clients.
+
+聊天翻译开启时，缺词或参数不匹配的片段交给客户端处理，其他片段和有译文的文字悬停提示按服务端语言显示。设为 `resolveChatTranslations=false` 可将整条聊天消息交给客户端翻译。
+
 ## Translation Load Order / 翻译加载顺序
 
 Later loaders override earlier ones / 后加载的会覆盖先加载的：
 
 1. VanillaChanger — Minecraft official language pack
-2. OtherModChanger — translations from mod jars
-3. TxLoaderChanger — `config/txloader/load/` and `config/txloader/forceload/`
-4. GTNHLocalization — `GregTech_{lang}.lang`
-5. IC2LangChanger — IC2 localization (if IC2 is loaded)
+2. IC2LangChanger — `ic2/lang/{lang}.properties` (if installed)
+3. OtherModChanger — translations from mod jars
+4. TxLoaderChanger — `config/txloader/load/` and `config/txloader/forceload/`
+5. GTNHLocalization — `GregTech_{lang}.lang`
 6. Override rules — `config/serverlocalization/overrides/*.json`
 
-上述加载在 preInit / postInit 各执行一次。只读取指定语言，不以其他语言文件作为兜底；Minecraft `.lang` 按首个 `=` 分隔并保留反斜杠、冒号和后续等号，IC2 `.properties` 仍按 Properties 规则解析。
+上述加载在 preInit / postInit 各执行一次。自定义 Forge 配置目录会替代下文的 `config/`。只读取指定语言，不以其他语言文件作为兜底；Minecraft `.lang` 按首个 `=` 分隔并保留反斜杠、冒号和后续等号，IC2 `.properties` 仍按 Properties 规则解析。
 
 ### Format safety / 格式串安全
 
 1.2.1 修复了语言注入绕过 Minecraft 数值占位符规范化的问题。原版规则会将 `%d`、`%N$d`、`%.2f` 等简单数值占位符转成字符串占位符，避免 Thaumcraft 冠军/BOSS 名称和命令聊天因实参类型不匹配而中断。此转换可能移除简单浮点占位符的小数精度约束；`%,d` 等带标志的格式不在该通用转换范围内。
 
-1.3.0 将已知六条中文语序修复迁入可编辑的默认规则文件：Blood Magic 三条、Salis Arcana 一条、GT5U 虫洞两条。虫洞模板保留千分位与效率精度。修正只作用于内存中的已知错误模板，不改写磁盘汉化包，不覆盖已经修好的新模板。聊天解析保留嵌套组件的样式和交互事件。
-
-反馈中另列的 18 条数字格式键已核对实际整包调用路径：Blood Magic 的千分位提示使用数值实参先格式化，保持原样；CoFH 传送命令已先把小数参数格式化到两位，模板转 `%s` 后保留该显示；Gravitation Suite Neo 两条用于客户端物品提示，不由本模组服务端入口改写。
+默认规则仅匹配已知的错误译文，涵盖 Blood Magic、Salis Arcana 和 GT5U 虫洞的六个键。虫洞收发各有两条规则，分别匹配 GTNH 2.9.0–2.9.1 的数值模板和 2.9.2–2.9.3 的文本模板。按原参数显示转移量、效率和时间，只调整顺序，不改写磁盘汉化包。
 
 新发现的问题可先添加外部修复规则，并反馈给上游汉化包；本模组不尝试猜测任意翻译的参数语义。
 
 ### Override rules / 覆盖规则目录
 
-专用服务端首次创建 `config/serverlocalization/overrides/` 时，会从 JAR 导出 `00-defaults.json`，其中包含上述六条修复。以后直接维护该目录中的 UTF-8 JSON 文件，重启服务端生效，无需重新构建 Mod。使用自定义 Forge 配置目录时，本目录也跟随其位置。
+专用服务端首次创建 `config/serverlocalization/overrides/` 时，会从 JAR 导出 `00-defaults.json`，其中包含上述八条规则。以后直接维护该目录中的 UTF-8 JSON 文件，重启服务端生效，无需重新构建 Mod。使用自定义 Forge 配置目录时，本目录也跟随其位置。
 
 例如新建 `99-local.json`：
 
@@ -123,7 +131,7 @@ S:gt.blockmachines.multimachine.supercapacitor.name=兰波顿超级电容库
 
 ## Tech Stack / 技术栈
 
-- 目标字节码 Java 8 / Minecraft 1.7.10 / Forge 10.13.4.1614；构建与测试 JDK 见 DEVELOPMENT.md
+- 目标字节码 Java 8 / Minecraft 1.7.10 / Forge 10.13.4.1614；构建与测试使用 JDK 26
 - Built with GTNH RetroFuturaGradle / 使用 GTNH RetroFuturaGradle 构建
 
 ## Acknowledgments / 致谢
@@ -141,4 +149,4 @@ See [LICENSE.txt](LICENSE.txt).
 
 ## 开发入口
 
-[项目约定](AGENTS.md)说明本仓现状、约束、验证和专项技能；跨项目开发宗旨、完整新技能和审阅入口统一在开发基线校准。
+[项目约定](AGENTS.md)列出构建和回归检查命令。

@@ -18,6 +18,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import ru.glitchless.serverlocalization.ServerLocalization;
 import ru.glitchless.serverlocalization.chat.ChatTranslationResolver;
+import ru.glitchless.serverlocalization.config.ServerLocalizationConfig;
 import ru.glitchless.serverlocalization.utils.HttpUtils;
 
 import java.io.StringReader;
@@ -70,6 +71,7 @@ public final class LocalizationRegressionTest {
         try {
             parserAndInjection();
             sourceSelection();
+            industrialCraftAndConfigRoot();
             formatCorrections();
             uplinkBoundarySamples();
             chatComponents();
@@ -149,6 +151,55 @@ public final class LocalizationRegressionTest {
         }
     }
 
+    private static void industrialCraftAndConfigRoot() throws Exception {
+        Path root = Files.createTempDirectory("localization-ic2-");
+        java.io.File previous = ServerLocalizationConfig.configDirectory;
+        java.io.File overrides = ServerLocalizationConfig.overridesDirectory;
+        Field home = cpw.mods.fml.relauncher.FMLInjectionData.class.getDeclaredField("minecraftHome");
+        home.setAccessible(true);
+        Object previousHome = home.get(null);
+        try {
+            home.set(null, root.toFile());
+            Path props = Files.createDirectories(root.resolve("ic2/lang")).resolve("zh_CN.properties");
+            Files.write(props, ("itemCellEmpty=空单元\nachievement.qa=成就\nitemGroup.qa=物品组\n"
+                    + "death.qa=击败\nqa.str=煤\\=炭 %d\n").getBytes(StandardCharsets.UTF_8));
+            Path other = Files.createDirectories(root.resolve("assets/ic2/lang")).resolve("zh_CN.lang");
+            Files.write(other, "ic2.qa.rotor=转子".getBytes(StandardCharsets.UTF_8));
+            try (java.net.URLClassLoader resources = new java.net.URLClassLoader(new URL[] { root.toUri().toURL() }, null)) {
+                check(!IC2LangChanger.load(resources, "de_DE", LOGGER), "no unintended language fallback");
+                check(IC2LangChanger.load(resources, "zh_cn", LOGGER), "IC2 native path and locale case");
+                equal("空单元", StatCollector.translateToLocal("ic2.itemCellEmpty"));
+                equal("空单元", StatCollector.translateToFallback("ic2.itemCellEmpty"));
+                equal("成就", StatCollector.translateToLocal("achievement.qa"));
+                equal("物品组", StatCollector.translateToLocal("itemGroup.qa"));
+                equal("击败", StatCollector.translateToLocal("death.qa"));
+                equal("煤=炭 %s", StatCollector.translateToLocal("ic2.qa.str"));
+                Files.delete(props);
+                check(!IC2LangChanger.load(resources, "zh_CN", LOGGER), "GT additions cannot stand in for IC2");
+            }
+            new OtherModChanger().loadLanguageFromSource(root.toFile(), "gregtech", "zh_CN", LOGGER);
+            equal("转子", StringTranslateHelper.chatTemplate("ic2.qa.rotor"));
+            Path cfg = Files.createDirectories(root.resolve("custom-forge"));
+            ServerLocalizationConfig.init(cfg.resolve("serverlocalization.cfg").toFile());
+            equal(cfg.resolve("serverlocalization/overrides").toFile(), ServerLocalizationConfig.overridesDirectory);
+            for (String layer : Arrays.asList("load", "forceload")) {
+                Path lang = Files.createDirectories(cfg.resolve("txloader/" + layer + "/ic2/lang"));
+                Files.write(lang.resolve("zh_CN.lang"), ("ic2.itemCellEmpty=" + layer).getBytes(StandardCharsets.UTF_8));
+            }
+            new TxLoaderChanger().changeLanguage(LOGGER, "zh_CN");
+            equal("forceload", StringTranslateHelper.chatTemplate("ic2.itemCellEmpty"));
+            Files.createDirectories(cfg.resolve("GTNewHorizons"));
+            Files.write(cfg.resolve("GTNewHorizons/GregTech_zh_CN.lang"), "S:qa.root=自定义目录".getBytes(StandardCharsets.UTF_8));
+            new GTNHLocalization().changeLanguage(LOGGER, "zh_CN");
+            equal("自定义目录", StatCollector.translateToLocal("qa.root"));
+        } finally {
+            home.set(null, previousHome);
+            ServerLocalizationConfig.configDirectory = previous;
+            ServerLocalizationConfig.overridesDirectory = overrides;
+            removeTemporaryTree(root);
+        }
+    }
+
     private static void formatCorrections() throws Exception {
         Path root = Files.createTempDirectory("localization-overrides-");
         try {
@@ -183,7 +234,8 @@ public final class LocalizationRegressionTest {
             future.remove("commands.network.add.success");
             Map<String, String> guarded = LanguageFormatCorrections.loadCorrections(directory, "zh_CN", future, LOGGER);
             check(!guarded.containsKey("commands.network.syphon.success"), "future/user template preserved");
-            check(!guarded.containsKey("GT5U.infodata.wormhole_generator.transferred"), "legacy numeric template not mismatched");
+            equal(corrected.get("GT5U.infodata.wormhole_generator.transferred"),
+                    guarded.get("GT5U.infodata.wormhole_generator.transferred"));
             check(!guarded.containsKey("commands.network.add.success"), "missing key not invented");
             check(Arrays.equals(originalFile, Files.readAllBytes(defaults)), "existing defaults never overwritten");
 
@@ -223,6 +275,15 @@ public final class LocalizationRegressionTest {
                 check(ChatTranslationResolver.resolve(incomplete) == incomplete,
                         "wormhole format failure must preserve original ChatComponentTranslation");
                 equal(template, StatCollector.translateToFallback(key));
+
+                // 2.9.0 encoded numbers become strings on the scanner/chat wire.
+                String legacy = "%s仓（%,dA %s）在最近%d秒内" + action + "了§b%,d§fEU（相当于%,dA），效率为%.3f%%";
+                StringTranslateHelper.injectTranslations(Collections.singletonMap(key, legacy), LOGGER);
+                LanguageFormatCorrections.apply("zh_CN", directory, LOGGER);
+                equal(template, StatCollector.translateToFallback(key));
+                equal(expectedText, StatCollector.translateToLocalFormatted(key, wormholeArgs));
+                equal(expectedText, ChatTranslationResolver.resolve(new ChatComponentTranslation(key, wormholeArgs))
+                        .getUnformattedText());
             }
             equal(corrected, LanguageFormatCorrections.loadCorrections(directory, "zh_CN", broken, LOGGER));
             Files.write(defaults, "{\"enabled\":false}".getBytes(StandardCharsets.UTF_8));
@@ -389,8 +450,8 @@ public final class LocalizationRegressionTest {
                     "matter-manipulator jar has no zh_CN.lang");
             check(otherMod.loadLanguageFromSource(vmJar.toFile(), "vendingmachine", "zh_CN", LOGGER),
                     "vendingmachine jar provides zh_CN.lang");
-            txLoader.changeLanguage(LOGGER, "zh_CN", pureServerDir.toFile());
-            gtnhLoc.changeLanguage(LOGGER, "zh_CN", pureServerDir.toFile());
+            txLoader.load(LOGGER, "zh_CN", pureServerDir.resolve("config").toFile());
+            gtnhLoc.load(LOGGER, "zh_CN", pureServerDir.toFile(), pureServerDir.resolve("config").toFile());
             LanguageFormatCorrections.apply("zh_CN", pureServerDir.resolve("config/serverlocalization/overrides"), LOGGER);
             equal("ME自动售货接入接口", StatCollector.translateToLocal("hatch.vendinguplink.me.name"));
             for (String key : uplinkKeys) {
@@ -403,8 +464,8 @@ public final class LocalizationRegressionTest {
             Files.write(legacyFileDir.resolve("GregTech_zh_CN.lang"), clientGregTechZh.getBytes(StandardCharsets.UTF_8));
             otherMod.loadLanguageFromSource(mmJar.toFile(), "matter-manipulator", "zh_CN", LOGGER);
             otherMod.loadLanguageFromSource(vmJar.toFile(), "vendingmachine", "zh_CN", LOGGER);
-            txLoader.changeLanguage(LOGGER, "zh_CN", legacyFileDir.toFile());
-            gtnhLoc.changeLanguage(LOGGER, "zh_CN", legacyFileDir.toFile());
+            txLoader.load(LOGGER, "zh_CN", legacyFileDir.resolve("config").toFile());
+            gtnhLoc.load(LOGGER, "zh_CN", legacyFileDir.toFile(), legacyFileDir.resolve("config").toFile());
             LanguageFormatCorrections.apply("zh_CN", legacyFileDir.resolve("config/serverlocalization/overrides"), LOGGER);
             equal("ME自动售货接入接口", StatCollector.translateToLocal("hatch.vendinguplink.me.name"));
             equal("量子上行链路ME连接仓", StatCollector.translateToLocal("gt.blockmachines.hatch.mmuplink.me.name"));
@@ -427,8 +488,8 @@ public final class LocalizationRegressionTest {
                             .getBytes(StandardCharsets.UTF_8));
             otherMod.loadLanguageFromSource(mmJar.toFile(), "matter-manipulator", "zh_CN", LOGGER);
             otherMod.loadLanguageFromSource(vmJar.toFile(), "vendingmachine", "zh_CN", LOGGER);
-            txLoader.changeLanguage(LOGGER, "zh_CN", fullTxDir.toFile());
-            gtnhLoc.changeLanguage(LOGGER, "zh_CN", fullTxDir.toFile());
+            txLoader.load(LOGGER, "zh_CN", fullTxDir.resolve("config").toFile());
+            gtnhLoc.load(LOGGER, "zh_CN", fullTxDir.toFile(), fullTxDir.resolve("config").toFile());
             LanguageFormatCorrections.apply("zh_CN", fullTxDir.resolve("config/serverlocalization/overrides"), LOGGER);
             // TxLoader overrides VendingMachine jar without being overwritten by GregTech_zh_CN.lang
             equal("ME自动售货机上行链路仓", StatCollector.translateToLocal("hatch.vendinguplink.me.name"));
@@ -504,7 +565,8 @@ public final class LocalizationRegressionTest {
         ChatComponentTranslation sent = (ChatComponentTranslation) IChatComponent.Serializer.func_150699_a(
                 IChatComponent.Serializer.func_150696_a(output));
         equal("qa.unknown", sent.getKey());
-        equal("qa.inner", ((ChatComponentTranslation) sent.getFormatArgs()[0]).getKey());
+        check(sent.getFormatArgs()[0] instanceof ChatComponentText, "known argument resolved under unknown key");
+        equal("内:arg", ((IChatComponent) sent.getFormatArgs()[0]).getUnformattedText());
         equal(2, sent.getSiblings().size());
         IChatComponent tail = (IChatComponent) sent.getSiblings().get(0);
         check(tail instanceof ChatComponentText, "known sibling resolved before sending");
@@ -514,6 +576,74 @@ public final class LocalizationRegressionTest {
         equal(EnumChatFormatting.RED, tail.getChatStyle().getColor());
         equal("/example", tail.getChatStyle().getChatClickEvent().getValue());
         equal("hint", tail.getChatStyle().getChatHoverEvent().getValue().getUnformattedText());
+
+        // Malformed templates must not roll back readable siblings, regardless of order.
+        for (int broken = 0; broken < 3; broken++) {
+            IChatComponent row = new ChatComponentText("");
+            for (int i = 0; i < 3; i++) {
+                row.appendSibling(new ChatComponentTranslation(i == broken ? "qa.bad" : "qa.inner", i));
+            }
+            String before = IChatComponent.Serializer.func_150696_a(row);
+            IChatComponent packet = IChatComponent.Serializer.func_150699_a(
+                    IChatComponent.Serializer.func_150696_a(ChatTranslationResolver.resolve(row)));
+            equal(before, IChatComponent.Serializer.func_150696_a(row));
+            for (int i = 0; i < 3; i++) {
+                IChatComponent part = (IChatComponent) packet.getSiblings().get(i);
+                if (i == broken) {
+                    equal("qa.bad", ((ChatComponentTranslation) part).getKey());
+                } else {
+                    check(part instanceof ChatComponentText, "valid sibling resolved");
+                    equal("内:" + i, part.getUnformattedText());
+                }
+            }
+        }
+
+        // GTNH welcome links can be plain text, or arguments in a translated sentence.
+        IChatComponent link = new ChatComponentText("wiki");
+        IChatComponent hint = new ChatComponentTranslation("qa.inner", "提示");
+        hint.getChatStyle().setColor(EnumChatFormatting.YELLOW);
+        link.getChatStyle().setChatClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, "https://example.com"))
+                .setChatHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, hint));
+        link.appendText("!");
+        for (IChatComponent message : Arrays.asList(link, new ChatComponentTranslation("qa.inner", link))) {
+            String before = IChatComponent.Serializer.func_150696_a(message);
+            String wire = IChatComponent.Serializer.func_150696_a(ChatTranslationResolver.resolve(message));
+            equal(before, IChatComponent.Serializer.func_150696_a(message));
+            equal(wire.indexOf("hoverEvent"), wire.lastIndexOf("hoverEvent"));
+            IChatComponent packet = IChatComponent.Serializer.func_150699_a(wire);
+            IChatComponent text = message == link ? packet : (IChatComponent) packet.getSiblings().get(1);
+            equal("https://example.com", text.getChatStyle().getChatClickEvent().getValue());
+            IChatComponent hover = text.getChatStyle().getChatHoverEvent().getValue();
+            check(hover instanceof ChatComponentText, "hover text resolved");
+            equal("内:提示", hover.getUnformattedText());
+            equal(EnumChatFormatting.YELLOW, hover.getChatStyle().getColor());
+            equal("内:提示", ((IChatComponent) text.getSiblings().get(0)).getChatStyle()
+                    .getChatHoverEvent().getValue().getUnformattedText());
+        }
+        for (HoverEvent.Action action : Arrays.asList(HoverEvent.Action.SHOW_ITEM, HoverEvent.Action.SHOW_ACHIEVEMENT)) {
+            IChatComponent payload = new ChatComponentTranslation("qa.inner", "data");
+            payload.getChatStyle().setChatHoverEvent(new HoverEvent(action, hint));
+            HoverEvent event = ChatTranslationResolver.resolve(payload).getChatStyle().getChatHoverEvent();
+            equal(action, event.getAction());
+            check(event.getValue() == hint, "non-text payload preserved");
+        }
+
+        // FML adds en_US entries to the main table even on a non-English server.
+        String previous = ServerLocalizationConfig.lang;
+        StringTranslateHelper.getLanguageMap(LOGGER).put("qa.englishOnly", "English only");
+        try {
+            ChatComponentTranslation english = new ChatComponentTranslation("qa.englishOnly");
+            ServerLocalizationConfig.lang = "zh_CN";
+            check(ChatTranslationResolver.resolve(english) instanceof ChatComponentTranslation,
+                    "FML English fallback must not override a client's own translation");
+            ServerLocalizationConfig.lang = "en_US";
+            IChatComponent explicit = ChatTranslationResolver.resolve(english);
+            check(explicit instanceof ChatComponentText, "explicit English server uses FML English");
+            equal("English only", explicit.getUnformattedText());
+        } finally {
+            ServerLocalizationConfig.lang = previous;
+            clearTranslationKeys("qa.englishOnly");
+        }
     }
 
     private static void downloadCache() throws Exception {

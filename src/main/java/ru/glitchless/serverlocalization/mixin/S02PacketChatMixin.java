@@ -11,16 +11,7 @@ import ru.glitchless.serverlocalization.ServerLocalization;
 import ru.glitchless.serverlocalization.chat.ChatTranslationResolver;
 import ru.glitchless.serverlocalization.config.ServerLocalizationConfig;
 
-/**
- * S3 服务器端聊天翻译解析：gtsr/gtit 等自制 mod 的广播与踢人消息以
- * {@code ChatComponentTranslation} 上线，客户端汉化包缺这些键导致玩家看到英文/键名。
- * 在 {@code S02PacketChat(IChatComponent, boolean)} 构造尾部（EntityPlayerMP.addChatMessage
- * 与 ServerConfigurationManager.sendChatMsgImpl 的唯一汇聚点，单参构造器亦委托至此）
- * 把翻译组件树解析为 {@code ChatComponentText}，所有客户端无论是否装汉化均收到中文。
- * <p>
- * fail-open：开关关闭 / 解析抛错时保持原组件原样上线，
- * 绝不让聊天包构造崩溃服务器。
- */
+/** Both outgoing chat constructors pass here. Missing translations remain available to the client. */
 @Mixin(S02PacketChat.class)
 public abstract class S02PacketChatMixin {
 

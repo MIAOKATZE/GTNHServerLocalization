@@ -10,12 +10,11 @@ import ru.glitchless.serverlocalization.lang.*;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 @Mod(modid = ServerLocalization.MODID,
         name = ServerLocalization.NAME,
         version = ServerLocalization.VERSION,
-        dependencies = "before:gregtech",
+        dependencies = "after:IC2;before:gregtech",
         acceptableRemoteVersions = "*")
 public class ServerLocalization {
     public static final String MODID = "serverlocalization";
@@ -26,7 +25,7 @@ public class ServerLocalization {
     public static final String VERSION = Tags.VERSION;
 
     public static Logger logger;
-    private static List<ILangChanger> langChangerList = new ArrayList<>();
+    private static final List<ILangChanger> langChangerList = new ArrayList<>();
 
     public static void addLangChanger(ILangChanger langChanger) {
         langChangerList.add(langChanger);
@@ -35,15 +34,15 @@ public class ServerLocalization {
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
         logger = event.getModLog();
-        ServerLocalizationConfig.init(event.getSuggestedConfigurationFile());
         if (!FMLCommonHandler.instance().getSide().isServer()) {
             return;
         }
+        ServerLocalizationConfig.init(event.getSuggestedConfigurationFile());
         addLangChanger(new VanillaChanger());
+        addLangChanger(new IC2LangChanger());
         addLangChanger(new OtherModChanger());
         addLangChanger(new TxLoaderChanger());
         addLangChanger(new GTNHLocalization());
-        addLangChanger(new IC2LangChanger());
 
         // GTNH 2.9.0（GT5U 5.09.54.183+）：GT 系机器在 GT preInit 末注册时急切求值机器名，
         // 且 GTLanguageManager 在 StatCollector.canTranslate 命中时不再覆盖语言表 ——
@@ -57,27 +56,8 @@ public class ServerLocalization {
         if (!FMLCommonHandler.instance().getSide().isServer()) {
             return;
         }
-        // preInit 注入后，GT5U preInit/postInit 仍会向语言表写入英文键；
-        // postInit 二次幂等注入用于反超覆盖这些后写入的英文。
+        // IC2 installs its English table during postInit, before our second pass.
         applyLanguageChangers("postInit");
-
-        // Test that translations were actually injected
-        try {
-            Map<String, String> languageList = StringTranslateHelper.getLanguageMap(logger);
-
-            logger.info("=== Translation Test ===");
-            logger.info("Total translations in StringTranslate: " + languageList.size());
-
-            String[] testKeys = { "death.fell.accident.generic", "book.pageIndicator", "entity.LavaSlime.name",
-                    "dreamcraft.welcome.welcome", "gt.blockmachines.basicmachine.e_furnace.tier.01.name" };
-            for (String key : testKeys) {
-                String translated = languageList.get(key);
-                logger.info("Test '" + key + "': " + (translated != null ? translated : "NOT FOUND"));
-            }
-            logger.info("If you see Chinese above, server localization is working!");
-        } catch (Exception e) {
-            logger.error("Failed to test translations", e);
-        }
     }
 
     /**

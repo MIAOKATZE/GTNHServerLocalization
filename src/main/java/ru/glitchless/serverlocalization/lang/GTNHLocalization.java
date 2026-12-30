@@ -1,6 +1,7 @@
 package ru.glitchless.serverlocalization.lang;
 
 import org.apache.logging.log4j.Logger;
+import ru.glitchless.serverlocalization.config.ServerLocalizationConfig;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -21,18 +22,18 @@ public class GTNHLocalization implements ILangChanger {
 
     @Override
     public void changeLanguage(Logger logger, String lang) throws LangNotFoundException {
-        changeLanguage(logger, lang, new File("."));
+        load(logger, lang, new File("."), ServerLocalizationConfig.configDirectory);
     }
 
-    void changeLanguage(Logger logger, String lang, File baseDir) throws LangNotFoundException {
+    void load(Logger logger, String lang, File baseDir, File configDir) {
         logger.info("GTNHLocalization: Starting to load language " + lang + " from GregTech config file...");
 
         // Search paths in priority order
         String fileName = "GregTech_" + lang + ".lang";
         File[] candidates = {
                 new File(baseDir, fileName),
-                new File(new File(baseDir, "config"), "GTNewHorizons" + File.separator + fileName),
-                new File(new File(baseDir, "config"), fileName)
+                new File(new File(configDir, "GTNewHorizons"), fileName),
+                new File(configDir, fileName)
         };
 
         File configFile = null;

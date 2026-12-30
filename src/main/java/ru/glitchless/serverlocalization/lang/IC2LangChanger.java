@@ -7,114 +7,48 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 
 public class IC2LangChanger implements ILangChanger {
     @Override
-    public void changeLanguage(Logger logger, String lang) throws LangNotFoundException {
-        if (!Loader.isModLoaded("IC2")) {
-            logger.info("IC2LangChanger: IC2 not loaded, skipping.");
-            return;
-        }
-
-        InputStream is = null;
+    public void changeLanguage(Logger logger, String lang) {
+        if (!Loader.isModLoaded("IC2")) return;
         try {
-            LanguageResource resource = findLanguageInputStream(lang);
-            if (resource == null) {
-                logger.error("IC2LangChanger: Could not find IC2 language file for language " + lang);
-                return;
+            if (!load(IC2LangChanger.class.getClassLoader(), lang, logger)) {
+                logger.warn("No IC2 properties for " + lang);
             }
-            is = resource.input;
-            loadIC2Localization(is, resource.properties, logger);
-            logger.info("Change lang to " + lang + " for ic2 done!");
-        } catch (Exception ex) {
-            logger.error("IC2LangChanger: Failed to load IC2 localization for language " + lang, ex);
-            // 读取失败时优雅跳过，不再抛异常中断流程
-        } finally {
-            if (is != null) {
-                try {
-                    is.close();
-                } catch (IOException ex) {
-                    logger.error(ex);
-                }
-            }
+        } catch (IOException e) {
+            logger.error("Failed to read IC2 translations for " + lang, e);
         }
     }
 
-    /**
-     * 按优先级查找 IC2 语言文件输入流。
-     */
-    private LanguageResource findLanguageInputStream(String lang) {
-        List<String> possiblePaths = new ArrayList<>();
-        addPathVariants(possiblePaths, "/assets/ic2/lang_ic2/", lang, ".properties");
-        addPathVariants(possiblePaths, "/assets/ic2/lang/", lang, ".properties");
-        addPathVariants(possiblePaths, "/assets/ic2/lang/", lang, ".lang");
-
-        for (String path : possiblePaths) {
-            InputStream is = IC2LangChanger.class.getResourceAsStream(path);
-            if (is != null) {
-                return new LanguageResource(is, path.endsWith(".properties"));
-            }
-        }
-        return null;
-    }
-
-    /**
-     * 为同一目录添加大小写变体路径。
-     */
-    private void addPathVariants(List<String> paths, String base, String lang, String extension) {
-        paths.add(base + lang.toLowerCase(Locale.ROOT) + extension);
-        paths.add(base + lang.toUpperCase(Locale.ROOT) + extension);
-        paths.add(base + lang + extension);
-    }
-
-    private static void loadIC2Localization(InputStream inputStream, boolean isProperties, Logger logger) throws IOException {
-        if (!isProperties) {
-            StringTranslateHelper.injectTranslations(
-                    LanguageFileReader.read(new InputStreamReader(inputStream, StandardCharsets.UTF_8)), logger);
-            return;
-        }
-        Properties properties = new Properties();
-        properties.load(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
-
-        try {
-            // 收集后统一走 StringTranslateHelper 注入（含 fallback 表）
-            Map<String, String> collected = new java.util.HashMap<>();
-            for (Map.Entry<Object, Object> entries : properties.entrySet()) {
-                Object key = entries.getKey();
-                Object value = entries.getValue();
-
-                if ((key instanceof String) && (value instanceof String)) {
-                    String newKey = (String) key;
-
-                    if ((!newKey.startsWith("ic2.")) && (!newKey.startsWith("achievement.")) &&
-                            (!newKey.startsWith("itemGroup.")) &&
-                            (!newKey.startsWith("death."))) {
-
-                        newKey = "ic2." + newKey;
+    // IC2 Experimental stores its own table outside assets. OtherModChanger
+    // handles assets/ic2/lang/*.lang separately, including GregTech additions.
+    static boolean load(ClassLoader loader, String lang, Logger logger) throws IOException {
+        String canonical = Locale.forLanguageTag(lang.replace('_', '-')).toString();
+        String[] variants = { lang, canonical, lang.toLowerCase(Locale.ROOT), lang.toUpperCase(Locale.ROOT) };
+        for (String dir : new String[] { "ic2/lang/", "assets/ic2/lang_ic2/", "assets/ic2/lang/" }) {
+            for (String locale : variants) {
+                String path = dir + locale + ".properties";
+                try (InputStream in = loader.getResourceAsStream(path)) {
+                    if (in == null) continue;
+                    Properties source = new Properties();
+                    source.load(new InputStreamReader(in, StandardCharsets.UTF_8));
+                    Map<String, String> translations = new HashMap<>();
+                    for (String key : source.stringPropertyNames()) {
+                        boolean shared = key.startsWith("achievement.") || key.startsWith("itemGroup.")
+                                || key.startsWith("death.") || key.startsWith("ic2.");
+                        translations.put(shared ? key : "ic2." + key, source.getProperty(key));
                     }
-                    collected.put(newKey, (String) value);
+                    StringTranslateHelper.injectTranslations(translations, logger);
+                    logger.info("Loaded " + translations.size() + " IC2 translations from " + path);
+                    return true;
                 }
             }
-            StringTranslateHelper.injectTranslations(collected, logger);
-            logger.info("Injected " + collected.size() + " IC2 translations");
-        } catch (Exception e) {
-            logger.error("Failed to inject IC2 language", e);
-            throw new IOException(e);
         }
-    }
-
-    private static final class LanguageResource {
-        final InputStream input;
-        final boolean properties;
-
-        LanguageResource(InputStream input, boolean properties) {
-            this.input = input;
-            this.properties = properties;
-        }
+        return false;
     }
 }

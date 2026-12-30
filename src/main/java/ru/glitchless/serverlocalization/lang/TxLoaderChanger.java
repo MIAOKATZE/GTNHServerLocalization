@@ -1,6 +1,7 @@
 package ru.glitchless.serverlocalization.lang;
 
 import org.apache.logging.log4j.Logger;
+import ru.glitchless.serverlocalization.config.ServerLocalizationConfig;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -10,20 +11,17 @@ import java.util.Comparator;
 import java.util.Map;
 
 public class TxLoaderChanger implements ILangChanger {
-    private static final String TXLOADER_LOAD_PATH = "config/txloader/load";
-    private static final String TXLOADER_FORCELOAD_PATH = "config/txloader/forceload";
-
     @Override
     public void changeLanguage(Logger logger, String lang) throws LangNotFoundException {
-        changeLanguage(logger, lang, new File("."));
+        load(logger, lang, ServerLocalizationConfig.configDirectory);
     }
 
-    void changeLanguage(Logger logger, String lang, File baseDir) throws LangNotFoundException {
+    void load(Logger logger, String lang, File configDir) {
         logger.info("TxLoaderChanger: Starting to load language " + lang + " from txloader directories...");
 
         // Load from both directories
-        loadFromDirectory(baseDir, TXLOADER_LOAD_PATH, lang, logger);
-        loadFromDirectory(baseDir, TXLOADER_FORCELOAD_PATH, lang, logger);
+        loadFromDirectory(configDir, "txloader/load", lang, logger);
+        loadFromDirectory(configDir, "txloader/forceload", lang, logger);
     }
 
     private void loadFromDirectory(File baseDir, String path, String lang, Logger logger) {
@@ -47,8 +45,7 @@ public class TxLoaderChanger implements ILangChanger {
         for (File file : files) {
             if (file.isDirectory()) {
                 findAndLoadLangFiles(file, lang, logger);
-            } else if (file.getName().equals(lang + ".lang") ||
-                       file.getName().equalsIgnoreCase(lang + ".lang")) {
+            } else if (file.getName().equalsIgnoreCase(lang + ".lang")) {
                 try {
                     loadLanguageFile(file, logger);
                 } catch (Exception e) {

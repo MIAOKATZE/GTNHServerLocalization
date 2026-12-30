@@ -1,7 +1,9 @@
 package ru.glitchless.serverlocalization.lang;
 
 import cpw.mods.fml.common.FMLCommonHandler;
+import net.minecraft.util.StatCollector;
 import org.apache.logging.log4j.Logger;
+import ru.glitchless.serverlocalization.config.ServerLocalizationConfig;
 
 import java.lang.reflect.Field;
 import java.util.HashMap;
@@ -30,6 +32,19 @@ public final class StringTranslateHelper {
 
     private StringTranslateHelper() {
         // 静态工具类，禁止实例化
+    }
+
+    // Forge preloads en_US into StringTranslate. Only flatten chat for keys actually
+    // loaded in the configured locale, so clients may still translate other keys.
+    private static final Map<String, String> chatTemplates = new HashMap<>();
+
+    public static String chatTemplate(String key) {
+        if ("en_US".equalsIgnoreCase(ServerLocalizationConfig.lang)) {
+            return StatCollector.canTranslate(key) ? StatCollector.translateToLocal(key) : null;
+        }
+        synchronized (getCache().instance) {
+            return chatTemplates.get(key);
+        }
     }
 
     /**
@@ -334,6 +349,10 @@ public final class StringTranslateHelper {
         Map<String, String> languageMap = getLanguageMap(logger);
         synchronized (cache.instance) {
             languageMap.putAll(translations);
+            if (ServerLocalizationConfig.resolveChatTranslations
+                    && !"en_US".equalsIgnoreCase(ServerLocalizationConfig.lang)) {
+                chatTemplates.putAll(translations);
+            }
             updateTimestamp(cache, cache.instance, logger);
         }
         if (logger != null) {

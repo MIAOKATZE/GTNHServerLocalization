@@ -1,50 +1,65 @@
 package ru.glitchless.serverlocalization.chat;
 
 import net.minecraft.entity.Entity;
+import net.minecraft.event.HoverEvent;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.ChatComponentTranslation;
+import net.minecraft.util.ChatStyle;
 import net.minecraft.util.IChatComponent;
-import net.minecraft.util.StatCollector;
 import ru.glitchless.serverlocalization.lang.StringTranslateHelper;
 
-import java.util.Map;
 import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /** Resolves translations before packet serialization, preserving component arguments and their styles. */
 public final class ChatTranslationResolver {
-    private static final Pattern STRING_VARIABLE_PATTERN = Pattern.compile("%(?:(\\d+)\\$)?([A-Za-z%]|$)");
-
     private ChatTranslationResolver() {}
 
     public static IChatComponent resolve(IChatComponent component) {
-        if (component == null || !containsTranslation(component)) {
-            return component;
-        }
-        try {
-            return resolveTree(component);
-        } catch (RuntimeException e) {
-            // A malformed template must retain the original client-side fallback.
-            return component;
-        }
+        return component == null ? null : resolveTree(component, false);
     }
 
-    private static IChatComponent resolveTree(IChatComponent component) {
-        IChatComponent result;
+    // appendSibling and the translation constructor both reparent their arguments.
+    private static IChatComponent resolveTree(IChatComponent component, boolean detach) {
+        IChatComponent result = null;
         ChatComponentTranslation translation = component instanceof ChatComponentTranslation
                 ? (ChatComponentTranslation) component : null;
-        String template = translation == null ? null : lookupTemplate(translation.getKey());
-        if (template != null) {
-            result = format(template, translation.getFormatArgs());
-            result.setChatStyle(component.getChatStyle().createShallowCopy());
-        } else {
-            // Keep unknown keys and their arguments for the client, but resolve siblings independently.
+        if (translation != null) {
+            String template = StringTranslateHelper.chatTemplate(translation.getKey());
+            if (template != null) {
+                try {
+                    result = format(template, translation.getFormatArgs());
+                } catch (IllegalArgumentException ignored) {
+                    // Only this template falls back to the client. Other nodes can still be resolved.
+                }
+            }
+        }
+        if (result == null && !detach && !hasTranslatableChildren(component)) {
+            return component;
+        }
+        if (result == null && translation != null) {
+            Object[] original = translation.getFormatArgs();
+            Object[] args = new Object[original.length];
+            for (int i = 0; i < args.length; i++) {
+                args[i] = original[i] instanceof IChatComponent
+                        ? resolveTree((IChatComponent) original[i], true) : original[i];
+            }
+            result = new ChatComponentTranslation(translation.getKey(), args);
+        } else if (result == null && component instanceof ChatComponentText) {
+            result = new ChatComponentText(((ChatComponentText) component).getChatComponentText_TextValue());
+        } else if (result == null) {
             result = component.createCopy();
             result.getSiblings().clear();
         }
+        // Inspect only the locally declared event. Descendants inherit it when reattached.
+        ChatStyle style = component.getChatStyle().createShallowCopy().setParentStyle(null);
+        HoverEvent hover = style.getChatHoverEvent();
+        if (hover != null && hover.getAction() == HoverEvent.Action.SHOW_TEXT) {
+            style.setChatHoverEvent(new HoverEvent(hover.getAction(), resolve(hover.getValue())));
+        }
+        result.setChatStyle(style);
         for (Object sibling : component.getSiblings()) {
-            result.appendSibling(resolveTree((IChatComponent) sibling));
+            result.appendSibling(resolveTree((IChatComponent) sibling, true));
         }
         return result;
     }
@@ -52,7 +67,7 @@ public final class ChatTranslationResolver {
     // Match vanilla's %s / %N$s / %% grammar, retaining component objects instead of flattening their text.
     private static IChatComponent format(String template, Object[] args) {
         ChatComponentText result = new ChatComponentText("");
-        Matcher matcher = STRING_VARIABLE_PATTERN.matcher(template);
+        Matcher matcher = ChatComponentTranslation.stringVariablePattern.matcher(template);
         int offset = 0;
         int nextArg = 0;
         while (matcher.find()) {
@@ -82,27 +97,12 @@ public final class ChatTranslationResolver {
         }
     }
 
-    private static String lookupTemplate(String key) {
-        try {
-            Map<String, String> languageMap = StringTranslateHelper.getLanguageMap(null);
-            String template = languageMap.get(key);
-            if (template != null) {
-                return template;
-            }
-        } catch (RuntimeException ignored) {
-            // Continue with vanilla if reflection cannot access the table.
-        }
-        String fallback = StatCollector.translateToLocal(key);
-        return fallback != null && !fallback.equals(key) ? fallback : null;
-    }
-
     private static IChatComponent resolveArg(Object arg) {
         if (arg instanceof IChatComponent) {
-            // Copies are essential: appendSibling changes the argument's style parent.
-            return resolveTree((IChatComponent) arg);
+            return resolveTree((IChatComponent) arg, true);
         }
         if (arg instanceof Entity) {
-            return resolveTree(((Entity) arg).func_145748_c_());
+            return resolveTree(((Entity) arg).func_145748_c_(), true);
         }
         if (arg instanceof ItemStack) {
             return new ChatComponentText(((ItemStack) arg).getDisplayName());
@@ -110,12 +110,18 @@ public final class ChatTranslationResolver {
         return new ChatComponentText(String.valueOf(arg));
     }
 
-    private static boolean containsTranslation(IChatComponent component) {
-        if (component instanceof ChatComponentTranslation) {
+    private static boolean hasTranslatableChildren(IChatComponent component) {
+        HoverEvent hover = component.getChatStyle().getChatHoverEvent();
+        if (hover != null && hover.getAction() == HoverEvent.Action.SHOW_TEXT) {
             return true;
         }
+        if (component instanceof ChatComponentTranslation) {
+            for (Object arg : ((ChatComponentTranslation) component).getFormatArgs()) {
+                if (arg instanceof IChatComponent) return true;
+            }
+        }
         for (Object sibling : component.getSiblings()) {
-            if (containsTranslation((IChatComponent) sibling)) {
+            if (sibling instanceof ChatComponentTranslation || hasTranslatableChildren((IChatComponent) sibling)) {
                 return true;
             }
         }
